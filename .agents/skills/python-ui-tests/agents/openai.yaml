@@ -1,0 +1,4 @@
+interface:
+  display_name: "Python UI 自动化测试"
+  short_description: "围绕用户可观察结果编写稳定、可维护的 Python UI 自动化测试脚本"
+  default_prompt: "使用 $python-ui-tests 为指定的可观察业务行为创建或修改测试。"

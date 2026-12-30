@@ -1,0 +1,6 @@
+interface:
+  display_name: "沉淀 UI 测试经验"
+  short_description: "根据项目证据沉淀可复用的 Python UI 自动化测试约定和经验"
+  default_prompt: "使用 $evolve-ui-tests 回顾当前任务证据，并在符合条件时更新项目经验。"
+policy:
+  allow_implicit_invocation: false
