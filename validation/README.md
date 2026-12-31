@@ -2,7 +2,7 @@
 
 ## 入口与权限
 
-运行 `python validation/check_skills.py`。它检查仓库约定的元数据格式、Claude 目标、指南链接和普通入口的经验隔离声明。它只检查静态文件。通用 quick_validate 拒绝进化入口的扩展字段 `disable-model-invocation`，需另测客户端实际行为。
+运行 `python validation/check_skills.py` 检查元数据、技能内相对链接、平台路由和普通入口的经验隔离声明。运行 `python -m unittest validation.test_install` 在临时目录验证安装、更新和冲突处理。通用 quick_validate 拒绝进化入口的扩展字段 `disable-model-invocation`，需另测客户端实际行为。
 
 按[环境入口](../ENVIRONMENTS.md)在各端新开会话，记录客户端版本和文件读取轨迹。
 

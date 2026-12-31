@@ -5,6 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / ".agents" / "skills"
+NAMES = ("python-ui-tests", "evolve-ui-tests")
 
 
 def frontmatter_fields(path: Path) -> dict[str, str]:
@@ -34,13 +35,13 @@ def links(content: str) -> list[tuple[str, str]]:
     return re.findall(r"\[([^\]]*)\]\(([^)]+)\)", content)
 
 
-def check_normal(normal_md: Path, adapter: Path) -> None:
+def check_normal(normal_md: Path) -> None:
     content = normal_md.read_text(encoding="utf-8")
     routes = {"网页": "references/browser.md", "桌面": "references/desktop.md", "移动": "references/mobile.md"}
     require(sorted(links(content)) == sorted(routes.items()), "Wrong platform routes")
     guard = "普通任务禁止调用 evolve-ui-tests 或读写 .ui-test-skill/。"
     require(content.count(guard) == 1, "Missing normal skill isolation rule")
-    instructions = [content.replace(guard, ""), adapter.read_text(encoding="utf-8")]
+    instructions = [content.replace(guard, "")]
     references = normal_md.parent / "references"
     for guide in references.glob("*.md"):
         instructions.append(guide.read_text(encoding="utf-8"))
@@ -53,9 +54,18 @@ def check_normal(normal_md: Path, adapter: Path) -> None:
         require(all(token not in text for text in instructions), f"Unexpected normal skill reference: {token}")
 
 
-def main() -> None:
-    normal = SKILLS / "python-ui-tests"
-    evolve = SKILLS / "evolve-ui-tests"
+def check_links(markdown: Path, boundary: Path) -> None:
+    for _, target in links(markdown.read_text(encoding="utf-8")):
+        relative = target.partition("#")[0]
+        if not relative or "://" in relative:
+            continue
+        path = (markdown.parent / relative).resolve()
+        require(boundary.resolve() in path.parents and path.is_file(), f"Invalid link {target} from {markdown}")
+
+
+def check_skills(skills: Path) -> None:
+    normal = skills / "python-ui-tests"
+    evolve = skills / "evolve-ui-tests"
     normal_md = normal / "SKILL.md"
     evolve_md = evolve / "SKILL.md"
 
@@ -66,29 +76,11 @@ def main() -> None:
     require(evolve_fields.get("name") == "evolve-ui-tests", "Evolution skill name mismatch")
     require(evolve_fields.get("disable-model-invocation") == "true", "Evolution skill must be explicit-only")
 
-    for markdown in ROOT.rglob("*.md"):
-        if ".ui-test-skill" in markdown.parts:
-            continue
-        for _, target in links(markdown.read_text(encoding="utf-8")):
-            if "://" in target or target.startswith("#"):
-                continue
-            relative_path = target.split("#", maxsplit=1)[0]
-            if relative_path:
-                require((markdown.parent / relative_path).is_file(), f"Missing link target {target} from {markdown}")
-
-    for name in ("python-ui-tests", "evolve-ui-tests"):
-        adapter = ROOT / ".claude" / "skills" / name / "SKILL.md"
-        fields = frontmatter_fields(adapter)
-        require(fields.get("name") == name, f"Claude adapter name mismatch for {name}")
-        targets = [(adapter.parent / path).resolve() for _, path in links(adapter.read_text(encoding="utf-8"))]
-        require(targets == [(SKILLS / name / "SKILL.md").resolve()], f"Wrong Claude target for {name}")
-        if name == "evolve-ui-tests":
-            require(fields.get("disable-model-invocation") == "true", "Claude evolution adapter must be explicit-only")
-        else:
-            require("disable-model-invocation" not in fields, "Claude normal skill must be discoverable")
-            check_normal(normal_md, adapter)
-
-    for name, skill in (("python-ui-tests", normal), ("evolve-ui-tests", evolve)):
+    check_normal(normal_md)
+    for name in NAMES:
+        skill = skills / name
+        for markdown in skill.rglob("*.md"):
+            check_links(markdown, skill)
         codex_policy = (skill / "agents" / "openai.yaml").read_text(encoding="utf-8")
         require(bool(re.search(r'(?m)^  display_name: ".+"$', codex_policy)), f"Missing quoted display name for {name}")
         short_description = re.search(r'(?m)^  short_description: "(.+)"$', codex_policy)
@@ -102,6 +94,11 @@ def main() -> None:
         else:
             require(not separator, "Codex normal skill must be discoverable")
 
+
+def main() -> None:
+    check_skills(SKILLS)
+    for markdown in [ROOT / "README.md", ROOT / "ENVIRONMENTS.md", *Path(__file__).parent.rglob("*.md")]:
+        check_links(markdown, ROOT)
     print("Skill metadata, repository links, platform guides, and explicit invocation policies pass.")
 
 
