@@ -15,18 +15,42 @@ def frontmatter_fields(path: Path) -> dict[str, str]:
 
     fields: dict[str, str] = {}
     for line in match.group(1).splitlines():
-        if line.startswith("  ") or not line.strip():
+        if not line.strip():
             continue
         key, separator, value = line.partition(":")
-        if not separator:
+        if not separator or key.strip() != key or key in fields:
             raise ValueError(f"Invalid frontmatter line in {path}: {line}")
-        fields[key.strip()] = value.strip().strip("\"'")
+        fields[key] = value.strip()
+    require(bool(fields.get("description")), f"Missing description in {path}")
     return fields
 
 
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise AssertionError(message)
+
+
+def links(content: str) -> list[tuple[str, str]]:
+    return re.findall(r"\[([^\]]*)\]\(([^)]+)\)", content)
+
+
+def check_normal(normal_md: Path, adapter: Path) -> None:
+    content = normal_md.read_text(encoding="utf-8")
+    routes = {"网页": "references/browser.md", "桌面": "references/desktop.md", "移动": "references/mobile.md"}
+    require(sorted(links(content)) == sorted(routes.items()), "Wrong platform routes")
+    guard = "普通任务禁止调用 evolve-ui-tests 或读写 .ui-test-skill/。"
+    require(content.count(guard) == 1, "Missing normal skill isolation rule")
+    instructions = [content.replace(guard, ""), adapter.read_text(encoding="utf-8")]
+    references = normal_md.parent / "references"
+    for guide in references.glob("*.md"):
+        instructions.append(guide.read_text(encoding="utf-8"))
+    browser = (references / "browser.md").read_text(encoding="utf-8")
+    require([path for _, path in links(browser)] == ["count.md"], "Missing count guide")
+    count = (references / "count.md").read_text(encoding="utf-8")
+    targets = {path for _, path in links(count)}
+    require(targets == {"count-params.md", "../scripts/count_change.py"}, "Wrong count generator links")
+    for token in ("evolve-ui-tests", ".ui-test-skill", "experience.md", "项目经验"):
+        require(all(token not in text for text in instructions), f"Unexpected normal skill reference: {token}")
 
 
 def main() -> None:
@@ -38,11 +62,14 @@ def main() -> None:
     normal_fields = frontmatter_fields(normal_md)
     evolve_fields = frontmatter_fields(evolve_md)
     require(normal_fields.get("name") == "python-ui-tests", "Normal skill name mismatch")
+    require("disable-model-invocation" not in normal_fields, "Normal skill must be discoverable")
     require(evolve_fields.get("name") == "evolve-ui-tests", "Evolution skill name mismatch")
     require(evolve_fields.get("disable-model-invocation") == "true", "Evolution skill must be explicit-only")
 
     for markdown in ROOT.rglob("*.md"):
-        for target in re.findall(r"\[[^]]+\]\(([^)]+)\)", markdown.read_text(encoding="utf-8")):
+        if ".ui-test-skill" in markdown.parts:
+            continue
+        for _, target in links(markdown.read_text(encoding="utf-8")):
             if "://" in target or target.startswith("#"):
                 continue
             relative_path = target.split("#", maxsplit=1)[0]
@@ -53,11 +80,13 @@ def main() -> None:
         adapter = ROOT / ".claude" / "skills" / name / "SKILL.md"
         fields = frontmatter_fields(adapter)
         require(fields.get("name") == name, f"Claude adapter name mismatch for {name}")
-        canonical = (adapter.parent / "../../../.agents/skills" / name / "SKILL.md").resolve()
-        require(canonical.is_file(), f"Claude adapter cannot resolve canonical skill for {name}")
-        require(name in adapter.read_text(encoding="utf-8"), f"Claude adapter must point to {name}")
+        targets = [(adapter.parent / path).resolve() for _, path in links(adapter.read_text(encoding="utf-8"))]
+        require(targets == [(SKILLS / name / "SKILL.md").resolve()], f"Wrong Claude target for {name}")
         if name == "evolve-ui-tests":
             require(fields.get("disable-model-invocation") == "true", "Claude evolution adapter must be explicit-only")
+        else:
+            require("disable-model-invocation" not in fields, "Claude normal skill must be discoverable")
+            check_normal(normal_md, adapter)
 
     for name, skill in (("python-ui-tests", normal), ("evolve-ui-tests", evolve)):
         codex_policy = (skill / "agents" / "openai.yaml").read_text(encoding="utf-8")
@@ -65,12 +94,13 @@ def main() -> None:
         short_description = re.search(r'(?m)^  short_description: "(.+)"$', codex_policy)
         require(short_description is not None, f"Missing quoted short description for {name}")
         require(25 <= len(short_description.group(1)) <= 64, f"Short description length is invalid for {name}")
-        require(("$" + name) in codex_policy, f"Codex prompt must name {name}")
+        interface, separator, policy = codex_policy.rstrip().partition("\npolicy:\n")
+        require(interface.startswith("interface:\n") and len(interface.splitlines()) == 4, f"Bad interface for {name}")
+        require(bool(re.search(rf'(?m)^  default_prompt: ".*\${name}\b.*"$', interface)), f"Bad prompt for {name}")
         if name == "evolve-ui-tests":
-            require(bool(re.search(r"(?m)^  allow_implicit_invocation: false$", codex_policy)), "Codex evolution policy must be explicit-only")
-
-    for platform in ("browser", "desktop", "mobile"):
-        require((normal / "references" / f"{platform}.md").is_file(), f"Missing {platform} guide")
+            require(policy == "  allow_implicit_invocation: false", "Codex evolution policy must be explicit-only")
+        else:
+            require(not separator, "Codex normal skill must be discoverable")
 
     print("Skill metadata, repository links, platform guides, and explicit invocation policies pass.")
 
